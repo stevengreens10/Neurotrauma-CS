@@ -1,3 +1,4 @@
+using FarseerPhysics;
 using Barotrauma.Items.Components;
 using Neurotrauma;
 
@@ -177,7 +178,104 @@ public static class NTSurgeryTable
         public static void Prefix_Update(Controller __instance) => IsSurgeryTable = __instance.Item.Prefab.Identifier == "operatingtable";
 
         // Reset post-update so we dont fuck things up long term.
-        public static void Postfix_Update() => IsSurgeryTable = false;
+        public static void Postfix_Update(Controller __instance)
+        {
+            if (IsSurgeryTable && NeedsPose(__instance))
+            {
+                TablesToPose.Add(__instance);
+            }
+
+            IsSurgeryTable = false;
+        }
+
+        // Tables with a patient that can't hold the laying pose on their own.
+        // Don't check the patient's SelectedItem: the game clears it every frame while they're incapacitated, only Table.User is kept.
+        private static readonly HashSet<Controller> TablesToPose = new HashSet<Controller>();
+
+        private static bool NeedsPose(Controller Table) =>
+            Table.User is { Removed: false, Enabled: true, CanMove: false }
+            && !Table.Item.Removed
+            && Table.Item.ParentInventory == null
+            && Table.teleportTransition >= 1f;
+
+        // The game resets the limbs of incapacitated characters in UpdateAnimAll, which runs after the Controller has posed them.
+        // Redo the pose afterwards (just before the physics step), otherwise unconscious patients hang limp from the table.
+        public static void Postfix_UpdateAnimAll()
+        {
+            if (TablesToPose.Count == 0) return;
+
+            TablesToPose.RemoveWhere(Table => !NeedsPose(Table));
+
+            foreach (Controller Table in TablesToPose)
+            {
+                ApplyLayingPose(Table);
+            }
+        }
+
+        private static void ApplyLayingPose(Controller Table)
+        {
+            Character Patient = Table.User;
+            AnimController Anim = Patient.AnimController;
+            Limb MainLimb = Anim.MainLimb;
+
+            if (MainLimb == null || Anim.Frozen || Anim.SimplePhysicsEnabled) return;
+
+            FaceTableDirection(Table, Anim);
+
+            Vector2 TableCorner = new Vector2(Table.Item.WorldRect.X, Table.Item.WorldRect.Y);
+
+            // The Controller keeps moving the main limb to the center of the table, so first move the whole body back to where it should lay.
+            foreach (var LimbPosition in Table.LimbPositions)
+            {
+                if (LimbPosition.LimbType != MainLimb.type) continue;
+
+                Vector2 Offset = ConvertUnits.ToSimUnits(TableCorner + LimbPosition.Position * Table.Item.Scale - MainLimb.WorldPosition);
+
+                // Not actually at the table (yet)
+                if (!MathUtils.IsValid(Offset) || Offset.LengthSquared() > 9f) return;
+
+                foreach (Limb BodyLimb in Anim.Limbs)
+                {
+                    if (BodyLimb.Removed || BodyLimb.IsSevered) continue;
+                    BodyLimb.body.SetTransformIgnoreContacts(BodyLimb.SimPosition + Offset, BodyLimb.Rotation);
+                }
+
+                Anim.Collider.SetTransformIgnoreContacts(Anim.Collider.SimPosition + Offset, Anim.Collider.Rotation);
+                break;
+            }
+
+            // Then pull every limb to its position, same as the Controller does for conscious characters.
+            foreach (var LimbPosition in Table.LimbPositions)
+            {
+                Limb BodyLimb = Anim.GetLimb(LimbPosition.LimbType);
+
+                if (BodyLimb == null || BodyLimb.Removed || BodyLimb.IsSevered || !BodyLimb.body.Enabled) continue;
+
+                Vector2 Offset = TableCorner + LimbPosition.Position * Table.Item.Scale - BodyLimb.WorldPosition;
+
+                BodyLimb.PullJointEnabled = true;
+                BodyLimb.PullJointWorldAnchorB = BodyLimb.SimPosition + ConvertUnits.ToSimUnits(Offset);
+            }
+        }
+
+        // The game only turns characters that can move, so without this unconscious patients may end up laying face down.
+        private static void FaceTableDirection(Controller Table, AnimController Anim)
+        {
+            if (Table.Direction == Direction.None || Anim.Direction == Table.Direction) return;
+
+            // Flip() also mirrors the rotation of some limbs, which is meant for standing characters. Keep the limbs where they are.
+            var LimbTransforms = Anim.Limbs
+                .Where(BodyLimb => !BodyLimb.Removed && !BodyLimb.IsSevered)
+                .Select(BodyLimb => (BodyLimb, BodyLimb.SimPosition, BodyLimb.Rotation))
+                .ToList();
+
+            Anim.Flip();
+
+            foreach (var (BodyLimb, Position, Rotation) in LimbTransforms)
+            {
+                BodyLimb.body.SetTransformIgnoreContacts(Position, Rotation);
+            }
+        }
 
         // Is the character in question on a Surgery Table?
         private static bool IsOnSurgeryTable(Character Character) => Character != null && Item.ItemList.Any(Item => Item.Prefab.Identifier == "operatingtable" && Item.GetComponent<Controller>()?.User == Character);

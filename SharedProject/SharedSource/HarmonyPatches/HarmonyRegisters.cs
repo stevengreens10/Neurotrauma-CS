@@ -83,9 +83,16 @@ public static class HarmonyPatches
     }
 
     [HarmonyPatch(typeof(Controller), "Update"), HarmonyPostfix]
-    private static void SurgeryTableController_Update_Postfix()
+    private static void SurgeryTableController_Update_Postfix(Controller __instance)
     {
-        NTSurgeryTable.SurgeryTableControllerOverride.Postfix_Update();
+        NTSurgeryTable.SurgeryTableControllerOverride.Postfix_Update(__instance);
+    }
+
+    // Keep incapacitated characters laying on the Surgery Table
+    [HarmonyPatch(typeof(Character), nameof(Character.UpdateAnimAll)), HarmonyPostfix]
+    private static void SurgeryTable_UpdateAnimAll_Postfix()
+    {
+        NTSurgeryTable.SurgeryTableControllerOverride.Postfix_UpdateAnimAll();
     }
 
     // Surgery Table Character Selection
