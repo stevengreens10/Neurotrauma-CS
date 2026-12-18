@@ -465,7 +465,17 @@ namespace Neurotrauma
             return Character.Tags.HasTag("tag", TagIdentifier);
         }
 
-        public static void TickCharacterTags(NTHuman? Character) // Previously "TickCharacter", however due to changes with code this is a different function now.
+        /// <summary>
+        /// Does nothing. Multipliers are now reset automatically before each "Neurotrauma.HumanUpdate.PostHook" event.
+        /// Kept because addons call it from PostHook, where it would erase multipliers set by other addons.
+        /// </summary>
+        [Obsolete("Multipliers are reset automatically before each PostHook event. This does nothing.")]
+        public static void TickCharacterTags(NTHuman? Character) { }
+
+        /// <summary>
+        /// Removes every multiplier from a character. SetMultiplier stacks with the existing value, so without this they would compound each update.
+        /// </summary>
+        internal static void ResetMultipliers(NTHuman? Character)
         {
             if (Character == null) return;
             List<string> TagsToRemove = new();

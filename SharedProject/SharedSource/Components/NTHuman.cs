@@ -450,6 +450,9 @@ public class NTHuman
 
     public void PostHook(float deltaTime)
     {
+        // Reset here rather than before PreHook, as addons can set multipliers on other characters between updates.
+        NTC.ResetMultipliers(this);
+
         EventService.Call("Neurotrauma.HumanUpdate.PostHook", this, deltaTime);
 
         SetAffliction("slowdown", Math.Clamp(100*(1f - GetFloatStat("speedmultiplier")), 0, 100));
